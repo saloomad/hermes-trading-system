@@ -490,6 +490,15 @@ def load_json(path, default=None):
         return default if default is not None else {}
 
 
+def normalize_direction(d):
+    """Normalize direction: short->bearish, long->bullish."""
+    if d == "short":
+        return "bearish"
+    if d == "long":
+        return "bullish"
+    return d
+
+
 def apply_research_boosts(opportunities, research_context):
     """Apply research context boosts to trade opportunities."""
     if not research_context:
@@ -501,12 +510,15 @@ def apply_research_boosts(opportunities, research_context):
         direction = opp.get("direction", "")
         score = opp.get("score", 0)
         
+        # Normalize direction for comparison
+        norm_dir = normalize_direction(direction)
+        
         boost = 0
         reasons = []
         
         # Catalyst alignment
         catalysts = research_context.get("catalysts", {})
-        if catalysts.get("bias") == direction:
+        if catalysts.get("bias") == norm_dir:
             boost += 10
             reasons.append("Catalyst alignment")
         
@@ -518,7 +530,7 @@ def apply_research_boosts(opportunities, research_context):
         
         # TradingView confluence
         tv = research_context.get("tradingview", {})
-        if tv.get("sentiment") == direction:
+        if tv.get("sentiment") == norm_dir:
             boost += 5
             reasons.append("TV sentiment confluence")
         
@@ -527,6 +539,9 @@ def apply_research_boosts(opportunities, research_context):
         if past.get("win_rate", 0) < 0.4:
             boost -= 10
             reasons.append("Poor historical performance")
+        elif past.get("win_rate", 0) > 0.6 and patterns.get("matched_patterns", 0) > 0:
+            boost += 5
+            reasons.append("Strong historical performance")
         
         new_score = min(100, score + boost)
         opp["original_score"] = score
