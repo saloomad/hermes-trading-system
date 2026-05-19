@@ -238,11 +238,33 @@ def simulate_stage(stage):
         }
         save_json(REPORTS_DIR / "MARKET_CONTEXT.json", sim_data)
 
+        # Generate realistic candle history (60 periods) for condition detection
+        import random
+        random.seed(42)  # Reproducible
+        
+        base_price = 78000
+        candles_history = []
+        for i in range(60):
+            # Generate realistic looking candle with slight downtrend
+            open_p = base_price - i * 50 + random.randint(-200, 100)
+            close_p = open_p + random.randint(-300, 100)
+            high_p = max(open_p, close_p) + random.randint(50, 200)
+            low_p = min(open_p, close_p) - random.randint(50, 200)
+            vol = random.randint(5000, 20000)
+            candles_history.append({
+                "timestamp": int(time.time()) - (60 - i) * 3600,
+                "open": round(open_p, 2),
+                "high": round(high_p, 2),
+                "low": round(low_p, 2),
+                "close": round(close_p, 2),
+                "volume": vol
+            })
+        
         # Simulated candles
         candles = {
             "BTCUSDT": {
-                "1d": [{"timestamp": int(time.time()), "open": 78000, "high": 78500, "low": 76800, "close": 77186, "volume": 15000}],
-                "4h": [{"timestamp": int(time.time()), "open": 77300, "high": 77500, "low": 76900, "close": 77186, "volume": 3200}],
+                "1d": candles_history,
+                "4h": candles_history,
             }
         }
         save_json(REPORTS_DIR / "CANDLES.json", candles)
@@ -275,9 +297,25 @@ def simulate_stage(stage):
         return True
 
     elif stage == "market_analysis":
+        # Load candles for condition detection
+        candles = load_json(REPORTS_DIR / "CANDLES.json", {})
+        condition = detect_market_condition(candles)
+        condition_params = get_condition_params(condition)
+        
+        market_condition = {
+            "timestamp": datetime.now().isoformat(),
+            "condition": condition,
+            "description": condition_params["description"],
+            "bias": condition_params["bias"],
+            "size_mult": condition_params["size_mult"],
+            "stop_mult": condition_params["stop_mult"],
+        }
+        save_json(REPORTS_DIR / "MARKET_CONDITION.json", market_condition)
+        
         trade_finder = {
             "timestamp": datetime.now().isoformat(),
             "simulated": True,
+            "market_condition": condition,
             "opportunities": [
                 {
                     "symbol": "BTCUSDT",
@@ -313,7 +351,7 @@ def simulate_stage(stage):
             "factors": ["Extreme fear sentiment", "BTC dominance high", "Neutral funding"],
         }
         save_json(REPORTS_DIR / "MACRO_BIAS.json", macro_bias)
-        log("[SIMULATE] Created TRADE_FINDER_RESULTS.json and MACRO_BIAS.json")
+        log(f"[SIMULATE] Created TRADE_FINDER_RESULTS.json, MACRO_BIAS.json, MARKET_CONDITION.json ({condition})")
         return True
 
     elif stage == "opportunity_screener":
@@ -497,6 +535,143 @@ def normalize_direction(d):
     if d == "long":
         return "bullish"
     return d
+
+
+def calculate_ema(prices, period):
+    """Calculate EMA for a list of prices."""
+    if len(prices) < period:
+        return None
+    ema = sum(prices[:period]) / period
+    multiplier = 2 / (period + 1)
+    for price in prices[period:]:
+        ema = (price - ema) * multiplier + ema
+    return ema
+
+
+def calculate_atr(highs, lows, closes, period=14):
+    """Calculate Average True Range."""
+    if len(highs) < period + 1:
+        return None
+    trs = []
+    for i in range(1, len(closes)):
+        high = highs[i] if i < len(highs) else closes[i]
+        low = lows[i] if i < len(lows) else closes[i]
+        tr = max(high - low, abs(high - closes[i-1]), abs(low - closes[i-1]))
+        trs.append(tr)
+    return sum(trs[-period:]) / period if trs else None
+
+
+def calculate_bb_width(closes, period=20):
+    """Calculate Bollinger Band width as a measure of volatility."""
+    if len(closes) < period:
+        return None
+    recent = closes[-period:]
+    sma = sum(recent) / period
+    std = (sum((c - sma) ** 2 for c in recent) / period) ** 0.5
+    upper = sma + 2 * std
+    lower = sma - 2 * std
+    return (upper - lower) / sma if sma > 0 else None
+
+
+def detect_market_condition(candles_data):
+    """Detect current market condition from candle data.
+    
+    Args:
+        candles_data: Dict, can be either:
+            - {"close": [...], "high": [...], "low": [...], "volume": [...]} (flat)
+            - {"BTCUSDT": {"4h": [{"close": ..., "high": ..., ...}, ...], ...}} (nested)
+    
+    Returns: 'bull_trend', 'bear_trend', 'ranging', 'volatile', 'low_liquidity', 'unknown'
+    """
+    try:
+        # Handle nested format: {"BTCUSDT": {"4h": [{...}, ...]}}
+        if "BTCUSDT" in candles_data or "ETHUSDT" in candles_data:
+            # Get first available symbol and timeframe
+            symbol_data = next(iter(candles_data.values()))
+            if isinstance(symbol_data, dict):
+                timeframe_data = next(iter(symbol_data.values()))
+            else:
+                timeframe_data = symbol_data
+            
+            if isinstance(timeframe_data, list) and len(timeframe_data) > 0:
+                closes = [c.get("close", c.get("close_")) for c in timeframe_data]
+                highs = [c.get("high", c.get("high_")) for c in timeframe_data]
+                lows = [c.get("low", c.get("low_")) for c in timeframe_data]
+                volumes = [c.get("volume", c.get("vol")) for c in timeframe_data]
+            else:
+                return "unknown"
+        else:
+            # Flat format
+            closes = candles_data.get("close", candles_data.get("closes", []))
+            highs = candles_data.get("high", candles_data.get("highs", []))
+            lows = candles_data.get("low", candles_data.get("lows", []))
+            volumes = candles_data.get("volume", candles_data.get("volumes", []))
+        
+        if len(closes) < 50:
+            return "unknown"
+        
+        # Calculate EMAs
+        ema20 = calculate_ema(closes, 20)
+        ema50 = calculate_ema(closes, 50)
+        
+        if ema20 is None or ema50 is None:
+            return "unknown"
+        
+        current_price = closes[-1]
+        ema_trend = "bullish" if ema20 > ema50 else "bearish"
+        price_vs_ema = "above" if current_price > ema20 else "below"
+        
+        # Calculate BB width for ranging detection (measure of volatility compression)
+        bb_width = calculate_bb_width(closes, 20)
+        bb_sma = 0.05  # Typical BB width is ~5% of price
+        bb_ratio = bb_width / bb_sma if bb_width and bb_width > 0 else 1.0
+        
+        # Volume analysis
+        avg_volume = sum(volumes[-20:]) / 20 if len(volumes) >= 20 else sum(volumes) / max(len(volumes), 1)
+        current_volume = volumes[-1] if volumes else avg_volume
+        volume_ratio = current_volume / avg_volume if avg_volume > 0 else 1.0
+        
+        # Calculate ATR for volatility detection
+        atr = calculate_atr(highs, lows, closes, 14)
+        # Compare to price for normalized ATR
+        atr_pct = (atr / current_price * 100) if atr and current_price > 0 else 0.5
+        
+        # Determine condition
+        if volume_ratio < 0.3:
+            return "low_liquidity"
+        
+        # High ATR% means volatile
+        if atr_pct > 3.0:
+            return "volatile"
+        
+        # Tight BB means ranging
+        if bb_ratio < 0.5:
+            return "ranging"
+        
+        if ema_trend == "bullish" and price_vs_ema == "above":
+            return "bull_trend"
+        
+        if ema_trend == "bearish" and price_vs_ema == "below":
+            return "bear_trend"
+        
+        # Default to ranging if unclear
+        return "ranging"
+        
+    except Exception as e:
+        return "unknown"
+
+
+def get_condition_params(condition):
+    """Get position sizing and stop params for a market condition."""
+    params = {
+        "bull_trend": {"size_mult": 1.0, "stop_mult": 1.5, "bias": "long", "description": "Long bias, normal size"},
+        "bear_trend": {"size_mult": 0.75, "stop_mult": 2.0, "bias": "short", "description": "Short bias, reduced size"},
+        "ranging": {"size_mult": 0.5, "stop_mult": 1.0, "bias": "neutral", "description": "Mean reversion, small size"},
+        "volatile": {"size_mult": 0.5, "stop_mult": 2.5, "bias": "neutral", "description": "Reduce exposure, wider stops"},
+        "low_liquidity": {"size_mult": 0.25, "stop_mult": 3.0, "bias": "neutral", "description": "Skip entries, minimal exposure"},
+        "unknown": {"size_mult": 0.5, "stop_mult": 2.0, "bias": "neutral", "description": "Default caution"},
+    }
+    return params.get(condition, params["unknown"])
 
 
 def apply_research_boosts(opportunities, research_context):
