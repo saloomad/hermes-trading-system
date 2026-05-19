@@ -77,6 +77,17 @@ Three orchestration options working together:
 - Auto-fix: re-runs failed stages or spawns fix agents
 - Simulation mode for testing
 - Full state tracking in JSON
+- **Research integration**: boosts scores based on catalyst/pattern/tradingview confluence
+
+### Market Condition Handling
+
+| Condition | Indicators | Pipeline Behavior |
+|-----------|------------|-----------------|
+| **Bull Trend** | EMA20 > EMA50, HH/HL pattern, bullish macro | Long bias, tighter stops, larger size |
+| **Bear Trend** | EMA20 < EMA50, LH/LL pattern, bearish macro | Short bias, wider stops, smaller size |
+| **Ranging** | ATR < 20-day avg, tight BB squeeze | Mean reversion plays, breakout confirmation required |
+| **Volatile** | ATR > 2x 20-day avg | Reduce size, widen stops, fewer entries |
+| **Low Liquidity** | Volume < 30% 20-day avg, spread widening | Skip entries, no new positions |
 
 ## Option B: Kanban (Research Agents)
 
@@ -193,21 +204,21 @@ If similar setup had poor performance historically:
 ```
 /root/.hermes/trading/.pipeline/state/
 ├── pipeline_master_state.json      # Master script state
-├── data_collection.json            # Stage 1 state
-├── chart_analysis.json             # Stage 2 state
-├── market_analysis.json            # Stage 3 state
-├── opportunity_screener.json       # Stage 4 state
-├── entry_watch.json                # Stage 5 state
-├── execution.json                  # Stage 6 state
-├── position_management.json        # Stage 7 state
-└── closeout_review.json            # Stage 8 state
+├── data_collection.json           # Stage 1 state
+├── chart_analysis.json            # Stage 2 state
+├── market_analysis.json           # Stage 3 state
+├── opportunity_screener.json      # Stage 4 state
+├── entry_watch.json              # Stage 5 state
+├── execution.json                # Stage 6 state
+├── position_management.json       # Stage 7 state
+└── closeout_review.json          # Stage 8 state
 
 /root/.hermes/trading/research/
-├── strategies/                     # Strategy research output
-├── catalysts/                      # Catalyst reports
-├── patterns/                       # Pattern playbooks
-├── tradingview/                    # TV ideas
-└── past_playbooks/                 # Historical review
+├── strategies/                   # Strategy research output
+├── catalysts/                    # Catalyst reports
+├── patterns/                    # Pattern playbooks
+├── tradingview/                  # TV ideas
+└── past_playbooks/              # Historical review
 ```
 
 ## Error Handling
@@ -240,6 +251,38 @@ Generates:
 - Fake executions
 - Verifies all stages complete
 
+## Market Conditions & Adaptive Behavior
+
+The pipeline adapts to market conditions detected from data:
+
+### Bull Trend Detection
+```
+Criteria: EMA20 > EMA50 AND price > EMA20 AND macro_bullish
+Pipeline: Long bias, entry on pullbacks to EMA20, TP at recent highs
+Size: 1.0x base
+```
+
+### Bear Trend Detection
+```
+Criteria: EMA20 < EMA50 AND price < EMA20 AND macro_bearish
+Pipeline: Short bias, entry on rallies to EMA20, TP at recent lows
+Size: 0.75x base (higher volatility)
+```
+
+### Ranging Market
+```
+Criteria: ATR < 20-day SMA(ATR) AND BB_width < 0.5 * 20-day avg
+Pipeline: Mean reversion, buy support sell resistance
+Size: 0.5x base (uncertainty)
+```
+
+### High Volatility
+```
+Criteria: ATR > 2x 20-day SMA(ATR) OR funding > 0.1%
+Pipeline: Reduced size, wider stops, require stronger confluence
+Size: 0.5x base
+```
+
 ## Files
 
 | File | Purpose |
@@ -250,3 +293,21 @@ Generates:
 | `/root/.hermes/trading/ARCHITECTURE.md` | This document |
 | `/root/.hermes/trading/AGENTS.md` | Agent profiles |
 | `/root/.hermes/trading/PIPELINE_ORCHESTRATION.md` | Orchestration details |
+
+## YouTube Channels (Crypto Education Sources)
+
+| Channel | Focus | URL |
+|---------|-------|-----|
+| CryptoCred | Bitcoin fundamentals, DCA, HODL | youtube.com/@CryptoCred |
+| Coin Bureau | Project analysis, DeFi | youtube.com/@CoinBureau |
+| Benjamin Cowen | On-chain, macro, cycles | youtube.com/@BenjaminCowen |
+| DataDash | Altcoins, DeFi, technicals | youtube.com/@DataDash |
+
+## TradingView Strategy Sources
+
+| Indicator | Author | Description |
+|-----------|--------|-------------|
+| SMC (Smart Money Concepts) | LuxAlgo | Order blocks, FVGs, liquidity |
+| Volume Profile | TradingView | POC, VAH, VAL zones |
+| Elliot Wave | TradingView | Wave counting |
+| RSI Divergence | TradingView | Regular/hidden divergences |
